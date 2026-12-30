@@ -1,0 +1,448 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SHADOW STRIKE V7</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#080b18;color:white;font-family:Arial;text-align:center}
+h1{color:#00f0ff;text-shadow:0 0 15px #00f0ff;margin:15px}
+button,select{background:#111b35;color:white;border:1px solid #00d9ff;padding:10px 14px;margin:4px;border-radius:8px;cursor:pointer}
+button:hover{background:#07516b}
+#hud{display:flex;justify-content:center;gap:14px;flex-wrap:wrap;margin:8px}
+#game{width:min(96vw,480px);height:auto;border:2px solid #00d9ff;border-radius:10px;background:#080b18;display:block;margin:10px auto}
+#menu{max-width:500px;margin:auto;padding:10px}
+#message{color:#ffe66d;min-height:24px}
+.small{color:#9eb4d7;font-size:13px}
+</style>
+</head>
+<body>
+<h1>⚡ SHADOW STRIKE V7 ⚡</h1>
+
+<div id="menu">
+  <div>
+    <label>Map:</label>
+    <select id="map">
+      <option value="space">🌌 Space</option>
+      <option value="fire">🔥 Fire World</option>
+      <option value="ice">❄️ Ice World</option>
+    </select>
+    <label>Players:</label>
+    <select id="players">
+      <option value="1">1 Player</option>
+      <option value="2">2 Players</option>
+    </select>
+  </div>
+  <div>
+    <label>Character:</label>
+    <select id="character">
+      <option value="🚀">🚀 Rocket</option>
+      <option value="🥷">🥷 Ninja</option>
+      <option value="🤖">🤖 Robot</option>
+      <option value="🦸">🦸 Hero</option>
+    </select>
+  </div>
+  <p id="coins">Coins: 500</p>
+  <button onclick="startGame()">▶ START GAME</button>
+  <button onclick="dailyReward()">🎁 Daily Reward</button>
+  <button onclick="showMissions()">📜 Missions</button>
+  <button onclick="shop()">🛒 Shop</button>
+  <button onclick="toggleMusic()">🎵 Music ON/OFF</button>
+  <p class="small">Player 1: WASD + SPACE | Player 2: Arrow Keys + ENTER</p>
+  <p id="message"></p>
+</div>
+
+<div id="hud">
+  <span id="score">Score: 0</span>
+  <span id="hp">HP: 100</span>
+  <span id="level">Level: 1</span>
+  <span id="boss">Boss: None</span>
+</div>
+
+<canvas id="game" width="480" height="600"></canvas>
+
+<div>
+  <button onclick="useShield()">🛡️ Shield</button>
+  <button onclick="usePower()">⚡ Special Power</button>
+  <button onclick="restartGame()">🔄 Restart</button>
+</div>
+
+<p class="small">Defeat enemies, collect coins and fight the bosses!</p>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+let saved={};
+try{saved=JSON.parse(localStorage.getItem("shadowV7")||"{}")||{};}catch(e){saved={};}
+let coins=Number(saved.coins??500);
+let best=Number(saved.best??0);
+let kills=Number(saved.kills??0);
+let gun=Number(saved.gun??1);
+let musicOn=false;
+let audio=null;
+
+let running=false,gameOver=false;
+let score=0,level=1,frame=0;
+let enemies=[],bullets=[],enemyBullets=[],particles=[],drops=[];
+let boss=null;
+let shieldUntil=0,powerUntil=0;
+let selectedMap="space",playerCount=1;
+let players=[];
+let missionKills=0,missionScore=0;
+let keys={};
+
+const maps={
+ space:{bg:"#080b18",stars:"#a7f7ff"},
+ fire:{bg:"#240b0b",stars:"#ff9b42"},
+ ice:{bg:"#071b32",stars:"#b8efff"}
+};
+
+function save(){
+ localStorage.setItem("shadowV7",JSON.stringify({
+  coins,best,kills,gun
+ }));
+ document.getElementById("coins").textContent="Coins: "+coins;
+}
+
+function message(t){
+ document.getElementById("message").textContent=t;
+}
+
+function dailyReward(){
+ let today=new Date().toDateString();
+ if(saved.daily===today){
+  message("Daily reward already collected!");
+  return;
+ }
+ coins+=100;
+ saved.daily=today;
+ save();
+ localStorage.setItem("shadowV7",JSON.stringify({
+  ...saved,coins,best,kills,gun
+ }));
+ message("🎁 Daily reward: +100 coins!");
+}
+
+function showMissions(){
+ message("Missions: Defeat 10 enemies (+100 coins) | Score 200 (+100 coins)");
+}
+
+function shop(){
+ let choice=prompt("SHOP\n1. Double Gun - 100 coins\n2. Triple Gun - 200 coins\n3. +50 HP - 80 coins");
+ if(choice==="1"&&coins>=100){
+  coins-=100;gun=Math.max(gun,2);message("Double Gun purchased!");
+ }else if(choice==="2"&&coins>=200){
+  coins-=200;gun=3;message("Triple Gun purchased!");
+ }else if(choice==="3"&&coins>=80){
+  coins-=80;
+  players.forEach(p=>p.hp=Math.min(150,p.hp+50));
+  message("+50 HP purchased!");
+ }else{
+  message("Not enough coins or invalid choice!");
+ }
+ save();
+}
+
+function toggleMusic(){
+ musicOn=!musicOn;
+ if(musicOn){
+  try{
+   audio=new (window.AudioContext||window.webkitAudioContext)();
+   musicLoop();
+  }catch(e){}
+ }
+ message(musicOn?"Music ON":"Music OFF");
+}
+
+function musicLoop(){
+ if(!musicOn||!audio)return;
+ const osc=audio.createOscillator();
+ const gain=audio.createGain();
+ osc.type="sine";
+ osc.frequency.value=[220,277,330,277][Math.floor(frame/30)%4];
+ gain.gain.value=.025;
+ osc.connect(gain);
+ gain.connect(audio.destination);
+ osc.start();
+ osc.stop(audio.currentTime+.18);
+ setTimeout(()=>{if(musicOn)musicLoop()},350);
+}
+
+function makePlayer(x,emoji){
+ return {x,y:520,hp:100,emoji,cool:0};
+}
+
+function startGame(){
+ selectedMap=document.getElementById("map").value;
+ playerCount=Number(document.getElementById("players").value);
+ let ch=document.getElementById("character").value;
+ players=[makePlayer(240,ch)];
+ if(playerCount===2)players.push(makePlayer(300,"🥷"));
+ score=0;level=1;frame=0;
+ enemies=[];bullets=[];enemyBullets=[];particles=[];drops=[];
+ boss=null;shieldUntil=0;powerUntil=0;
+ running=true;gameOver=false;
+ message("Battle started!");
+}
+
+function restartGame(){startGame();}
+
+function useShield(){
+ if(!running)return;
+ if(coins<20){message("Need 20 coins for Shield!");return;}
+ if(frame<shieldUntil+300 && shieldUntil>frame){
+  message("Shield already active!");return;
+ }
+ coins-=20;shieldUntil=frame+300;save();
+ message("🛡️ Shield activated!");
+}
+
+function usePower(){
+ if(!running)return;
+ if(coins<30){message("Need 30 coins for Special Power!");return;}
+ if(frame<powerUntil+240 && powerUntil>frame){
+  message("Power already active!");return;
+ }
+ coins-=30;powerUntil=frame+240;save();
+ message("⚡ Special Power activated!");
+}
+
+document.addEventListener("keydown",e=>{
+ keys[e.key.toLowerCase()]=true;
+ if([" ","ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.key))e.preventDefault();
+});
+document.addEventListener("keyup",e=>keys[e.key.toLowerCase()]=false);
+
+function shoot(p,index){
+ if(frame-p.cool<16)return;
+ p.cool=frame;
+ let speed=powerUntil>frame?12:8;
+ let offsets=gun===1?[0]:gun===2?[-10,10]:[-15,0,15];
+ offsets.forEach(o=>{
+  bullets.push({x:p.x+o,y:p.y-18,v:speed,damage:powerUntil>frame?2:1});
+ });
+}
+
+function spawnEnemy(){
+ let x=30+Math.random()*420;
+ enemies.push({x,y:-30,hp:2+level,emoji:Math.random()>.5?"👾":"👽",speed:1+Math.random()+level*.15});
+}
+
+function spawnBoss(){
+ boss={x:240,y:75,hp:20+level*10,max:20+level*10,dir:1};
+ message("👹 BOSS BATTLE! Level "+level);
+}
+
+function explosion(x,y){
+ for(let i=0;i<12;i++){
+  particles.push({x,y,vx:(Math.random()-.5)*5,vy:(Math.random()-.5)*5,life:25});
+ }
+}
+
+function damagePlayer(p){
+ if(shieldUntil>frame)return;
+ p.hp-=10;
+ if(p.hp<=0){
+  p.hp=0;
+  if(players.every(a=>a.hp<=0))endGame();
+ }
+}
+
+function endGame(){
+ running=false;gameOver=true;
+ if(score>best)best=score;
+ save();
+ message("GAME OVER! Score: "+score+" | Best: "+best);
+}
+
+function update(){
+ if(!running)return;
+ frame++;
+
+ players.forEach((p,i)=>{
+  if(i===0){
+   if(keys.a)p.x-=4;
+   if(keys.d)p.x+=4;
+   if(keys.w)p.y-=4;
+   if(keys.s)p.y+=4;
+   if(keys[" "])shoot(p,i);
+  }else{
+   if(keys.arrowleft)p.x-=4;
+   if(keys.arrowright)p.x+=4;
+   if(keys.arrowup)p.y-=4;
+   if(keys.arrowdown)p.y+=4;
+   if(keys.enter)shoot(p,i);
+  }
+  p.x=Math.max(18,Math.min(462,p.x));
+  p.y=Math.max(300,Math.min(570,p.y));
+ });
+
+ if(frame%48===0)spawnEnemy();
+ if(score>=level*100&&!boss){
+  level++;
+  spawnBoss();
+ }
+
+ bullets.forEach(b=>b.y-=b.v);
+ enemyBullets.forEach(b=>b.y+=b.v);
+ enemies.forEach(e=>e.y+=e.speed);
+
+ bullets.forEach(b=>{
+  enemies.forEach(e=>{
+   if(Math.abs(b.x-e.x)<22&&Math.abs(b.y-e.y)<22&&e.hp>0){
+    e.hp-=b.damage;b.y=-100;
+    if(e.hp<=0){
+     score+=10;coins+=5;kills++;missionKills++;
+     explosion(e.x,e.y);
+     if(Math.random()<.25)drops.push({x:e.x,y:e.y});
+    }
+   }
+  });
+  if(boss&&Math.abs(b.x-boss.x)<55&&Math.abs(b.y-boss.y)<40){
+   boss.hp-=b.damage;b.y=-100;
+  }
+ });
+
+ enemies.forEach(e=>{
+  if(e.y>590){e.hp=0;return;}
+  if(frame%70===0){
+   enemyBullets.push({x:e.x,y:e.y,v:4});
+  }
+  players.forEach(p=>{
+   if(e.hp>0&&Math.abs(e.x-p.x)<25&&Math.abs(e.y-p.y)<25){
+    e.hp=0;damagePlayer(p);explosion(e.x,e.y);
+   }
+  });
+ });
+
+ enemyBullets.forEach(b=>{
+  players.forEach(p=>{
+   if(Math.abs(b.x-p.x)<20&&Math.abs(b.y-p.y)<20&&p.hp>0){
+    b.y=700;damagePlayer(p);
+   }
+  });
+ });
+
+ if(boss){
+  boss.x+=boss.dir*2;
+  if(boss.x>420||boss.x<60)boss.dir*=-1;
+  if(frame%35===0)enemyBullets.push({x:boss.x,y:boss.y+20,v:5});
+  players.forEach(p=>{
+   if(Math.abs(p.x-boss.x)<55&&Math.abs(p.y-boss.y)<45)damagePlayer(p);
+  });
+  if(boss.hp<=0){
+   score+=100;coins+=50;explosion(boss.x,boss.y);
+   boss=null;message("Boss defeated! +50 coins!");
+  }
+ }
+
+ drops.forEach(d=>{
+  d.y+=2;
+  players.forEach(p=>{
+   if(Math.abs(d.x-p.x)<22&&Math.abs(d.y-p.y)<22){
+    coins+=10;d.y=700;
+   }
+  });
+ });
+
+ enemies=enemies.filter(e=>e.hp>0&&e.y<620);
+ bullets=bullets.filter(b=>b.y>-20);
+ enemyBullets=enemyBullets.filter(b=>b.y<620);
+ drops=drops.filter(d=>d.y<620);
+ particles.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.life--;});
+ particles=particles.filter(p=>p.life>0);
+
+ if(missionKills>=10){
+  coins+=100;missionKills=0;message("Mission complete! +100 coins");
+ }
+ if(score>=200&&!saved.missionScore){
+  coins+=100;saved.missionScore=true;message("Score mission complete! +100 coins");
+ }
+ if(frame%60===0)save();
+
+ document.getElementById("score").textContent="Score: "+score;
+ document.getElementById("hp").textContent="HP: "+players.map(p=>p.hp).join(" / ");
+ document.getElementById("level").textContent="Level: "+level;
+ document.getElementById("boss").textContent="Boss: "+(boss?Math.max(0,boss.hp):"None");
+}
+
+function draw(){
+ let theme=maps[selectedMap]||maps.space;
+ ctx.fillStyle=theme.bg;
+ ctx.fillRect(0,0,480,600);
+
+ for(let i=0;i<55;i++){
+  let x=(i*83)%480;
+  let y=(i*137+frame*1.5)%600;
+  ctx.fillStyle=theme.stars;
+  ctx.fillRect(x,y,2,2);
+ }
+
+ players.forEach(p=>{
+  ctx.font="30px Arial";
+  ctx.textAlign="center";
+  ctx.fillText(p.emoji,p.x,p.y);
+  if(shieldUntil>frame){
+   ctx.strokeStyle="#00eaff";
+   ctx.lineWidth=3;
+   ctx.beginPath();ctx.arc(p.x,p.y-10,25,0,Math.PI*2);ctx.stroke();
+  }
+ });
+
+ ctx.font="22px Arial";
+ enemies.forEach(e=>ctx.fillText(e.emoji,e.x,e.y));
+ ctx.fillStyle="#00ffff";
+ bullets.forEach(b=>ctx.fillRect(b.x-3,b.y,6,15));
+ ctx.fillStyle="#ff3030";
+ enemyBullets.forEach(b=>ctx.fillRect(b.x-4,b.y,8,14));
+
+ drops.forEach(d=>{
+  ctx.font="20px Arial";ctx.fillText("🪙",d.x,d.y);
+ });
+
+ particles.forEach(p=>{
+  ctx.fillStyle="#ffb52e";
+  ctx.fillRect(p.x,p.y,4,4);
+ });
+
+ if(boss){
+  ctx.font="55px Arial";
+  ctx.fillText("👹",boss.x,boss.y);
+  ctx.fillStyle="#333";
+  ctx.fillRect(110,20,260,12);
+  ctx.fillStyle="#ff2222";
+  ctx.fillRect(110,20,260*Math.max(0,boss.hp/boss.max),12);
+ }
+
+ if(powerUntil>frame){
+  ctx.fillStyle="#00f5ff";
+  ctx.font="15px Arial";
+  ctx.fillText("SPECIAL POWER ACTIVE",240,585);
+ }
+
+ if(!running){
+  ctx.fillStyle="rgba(0,0,0,.65)";
+  ctx.fillRect(0,0,480,600);
+  ctx.fillStyle="#00f0ff";
+  ctx.font="bold 30px Arial";
+  ctx.fillText(gameOver?"GAME OVER":"SHADOW STRIKE",240,280);
+  ctx.font="18px Arial";
+  ctx.fillStyle="white";
+  ctx.fillText(gameOver?"Press RESTART to play again":"Press START GAME",240,320);
+ }
+}
+
+function loop(){
+ update();
+ draw();
+ requestAnimationFrame(loop);
+}
+
+save();
+loop();
+</script>
+</body>
+</html>
